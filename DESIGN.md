@@ -42,7 +42,7 @@ A confirmed row is never deleted, so it keeps both unique slots. An expired hold
 2. Find the row by event, `hold_id` and user. Already confirmed → return the original confirmation (safe retry). Missing or `expires_at <= now` → 409.
 3. Set `status = confirmed`, `confirmed_at = now`. Commit, then return 200.
 
-**When expiry is judged:** at the clock read after the lock. A confirm that arrives at 4:59 but gets the lock at 5:01 gets 409. If the lock isn't free within 2 s the request gets a **retryable 503** with `Retry-After`. Success is only returned after commit.
+**When expiry is judged:** at the clock read after the lock. A confirm that arrives at 4:59 but gets the lock at 5:01 gets 409. If the lock isn't free within 2 s, or no database connection is free within 2 s, the request gets a **retryable 503** with `Retry-After`. Success is only returned after commit.
 
 **Why `hold_id`:** it names one attempt. A late confirm for an expired hold can't confirm a newer hold on the same seat, even by the same person. If a confirm commits and the response is lost, retrying the same ID returns the original success. The database lock lasts only for the transaction; the five-minute hold is just data.
 

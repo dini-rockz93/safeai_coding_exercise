@@ -3,11 +3,16 @@ from uuid import UUID
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
 from app import reservations
 from app.db import CONNECT_KWARGS, DATABASE_URL, init_db
+
+# How long a request waits for a free connection before giving up with a
+# retryable 503. Kept short, like the event lock_timeout, so a burst sheds load
+# instead of piling up requests.
+POOL_TIMEOUT_SECONDS = 2.0
 
 pool: ConnectionPool | None = None
 
@@ -16,7 +21,14 @@ pool: ConnectionPool | None = None
 async def lifespan(app: FastAPI):
     global pool
     init_db()
-    pool = ConnectionPool(DATABASE_URL, kwargs=CONNECT_KWARGS, min_size=1, max_size=10, open=True)
+    pool = ConnectionPool(
+        DATABASE_URL,
+        kwargs=CONNECT_KWARGS,
+        min_size=1,
+        max_size=10,
+        timeout=POOL_TIMEOUT_SECONDS,
+        open=True,
+    )
     yield
     pool.close()
 
@@ -33,6 +45,14 @@ class UserBody(BaseModel):
 def reservation_error(_: Request, exc: reservations.ReservationError):
     headers = {"Retry-After": "1"} if isinstance(exc, reservations.Busy) else None
     return JSONResponse({"detail": exc.detail}, exc.status_code, headers=headers)
+
+
+@app.exception_handler(PoolTimeout)
+def pool_timeout(_: Request, exc: PoolTimeout):
+    # No free database connection in time: same retryable answer as lock contention.
+    return JSONResponse(
+        {"detail": "service is busy, retry shortly"}, 503, headers={"Retry-After": "1"}
+    )
 
 
 @app.post("/events/{event_id}/seats/{seat_id}/hold")

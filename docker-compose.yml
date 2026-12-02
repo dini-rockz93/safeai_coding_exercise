@@ -25,6 +25,12 @@ services:
   api:
     <<: *app
     ports: ["8000:8000"]
+    healthcheck:
+      # Lets `docker compose up -d --wait api` return only once requests work.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
 
   tests:
     <<: *app
